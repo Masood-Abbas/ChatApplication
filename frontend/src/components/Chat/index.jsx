@@ -1,112 +1,164 @@
 import { useEffect, useRef, useState } from "react";
-
+import { ConnectWB } from "../../config/WebSocket";
 import NamePopup from "../NamePopup";
+import Sidebar from "../Sidebar";
 import ChatHeader from "../ChatHeader";
 import Messages from "../Message";
 import MessageInput from "../MessageInput";
-import { ConnectWB } from "../../config/WebSocket";
 
-export default function Chat() {
+export default function ChatApp() {
   const socket = useRef(null);
   const typingTimer = useRef(null);
 
   const [userName, setUserName] = useState("");
   const [inputName, setInputName] = useState("");
   const [showNamePopup, setShowNamePopup] = useState(true);
+  const [onlineUsers, setOnlineUsers] = useState([]);
   const [typers, setTypers] = useState([]);
-  const [text, setText] = useState("");
+  const [activeChat, setActiveChat] = useState("");
   const [messages, setMessages] = useState([
-    { id: 1, type: "system", text: "Welcome ", ts: Date.now() },
+    { id: 1, type: "system", text: "Welcome to the group 👋", ts: Date.now() },
   ]);
+  const [text, setText] = useState("");
 
+  // SOCKET
   useEffect(() => {
     socket.current = ConnectWB();
 
-    socket.current.on("roomNotice", (u) =>
-      setMessages((p) => [
-        ...p,
-        { id: Date.now(), type: "system", text: `${u} joined`, ts: Date.now() },
+    socket.current.on("usersList", setOnlineUsers);
+
+    socket.current.on("roomNotice", (name) =>
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          type: "system",
+          text: `${name} joined the group`,
+          ts: Date.now(),
+        },
       ]),
     );
 
-    socket.current.on("chatMessage", (m) => setMessages((p) => [...p, m]));
-
-    socket.current.on("typing", (u) =>
-      setTypers((p) => (p.includes(u) ? p : [...p, u])),
+    socket.current.on("chatMessage", (msg) =>
+      setMessages((prev) => [...prev, msg]),
     );
 
-    socket.current.on("stopTyping", (u) =>
-      setTypers((p) => p.filter((x) => x !== u)),
+    socket.current.on("privateMessage", ({ from, message }) =>
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          type: "private",
+          sender: from,
+          text: message,
+          ts: Date.now(),
+        },
+      ]),
+    );
+
+    socket.current.on("typing", (name) => {
+      if (name !== userName)
+        setTypers((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    });
+
+    socket.current.on("stopTyping", (name) =>
+      setTypers((prev) => prev.filter((u) => u !== name)),
     );
 
     return () => socket.current.disconnect();
   }, []);
-  // send Message
+// handle change Message
+const handleChangeText=(e)=>{
+    setText(e.target.value)
+     if (!userName || !text.trim()) return;
+    socket.current.emit("typing", userName);
+    clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(
+      () => socket.current.emit("stopTyping", userName),
+      1000,
+    );
+}
+  // SEND MESSAGE
   function sendMessage() {
     if (!text.trim()) return;
+
     const msg = {
       id: Date.now(),
-      type: "chat",
+      type: activeChat ? "private" : "chat",
       sender: userName,
       text,
       ts: Date.now(),
     };
-    socket.current.emit("chatMessage", msg);
-    setMessages((p) => [...p, msg]);
+    if (activeChat) {
+      socket.current.emit("privateMessage", {
+        from: userName,
+        to: activeChat,
+        message: text,
+      });
+    } else {
+      socket.current.emit("chatMessage", msg);
+    }
+
+    setMessages((prev) => [...prev, msg]);
     setText("");
   }
-  // formate Time
-  function formatTime(ts) {
-    const d = new Date(ts);
-    return `${d.getHours()}:${d.getMinutes()}`;
-  }
-  // handle Name Submit
-  const handleNameSubmit = (e) => {
+  // handle Submit Name
+  function handleSubmitName(e) {
     e.preventDefault();
+    if (!inputName.trim()) return;
+    socket.current.emit("registerUser", inputName);
     setUserName(inputName);
-    socket.current.emit("joinRoom", inputName);
     setShowNamePopup(false);
-  };
-  // handle handle Change Text
-  const handleChangeText = (e) => {
-    setText(e.target.value);
-    if (!socket.current || !userName) return;
-
-    if (text.trim()) {
-      socket.current.emit("typing", userName);
-      clearTimeout(typingTimer.current);
-      typingTimer.current = setTimeout(() => {
-        socket.current.emit("stopTyping", userName);
-      }, 1000);
-    } else {
-      socket.current.emit("stopTyping", userName);
-    }
-  };
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        type: "system",
+        text: `${inputName} joined the group`,
+        ts: Date.now(),
+      },
+    ]);
+  }
+  //   visible Message
+  const visibleMessages = messages.filter((m) => {
+    if (m.type === "system") return true;
+    if (!activeChat) return m.type === "chat";
+    return (
+      m.type === "private" && (m.sender === activeChat || m.sender === userName)
+    );
+  });
+  console.log("onlineUsers", onlineUsers);
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-100 to-emerald-200 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#ECE5DD] flex items-center justify-center">
       {showNamePopup && (
         <NamePopup
-          inputName={inputName}
+          handleSubmitName={handleSubmitName}
           setInputName={setInputName}
-          onSubmit={handleNameSubmit}
+          inputName={inputName}
         />
       )}
-
-      {!showNamePopup && (
-        <div className="w-full max-w-4xl h-[90vh] bg-white rounded-xl flex flex-col">
-          <ChatHeader userName={userName} typers={typers} />
-          <Messages
-            messages={messages}
-            userName={userName}
-            formatTime={formatTime}
-          />
+      <div className="w-full max-w-5xl h-[90vh] bg-white shadow-lg flex">
+        <Sidebar
+          onlineUsers={onlineUsers}
+          userName={userName}
+          activeChat={activeChat}
+          setActiveChat={setActiveChat}
+        />
+        <div className="flex-1 flex flex-col">
+          <ChatHeader activeChat={activeChat} userName={userName} />
+          {typers.length > 0 && (
+            <div className="px-5 py-1 text-xs text-white opacity-80 bg-[#128C7E]">
+              {typers.join(", ")} typing...
+            </div>
+          )}
+          <Messages messages={visibleMessages} userName={userName} />
           <MessageInput
             text={text}
-            handleChangeText={handleChangeText}
             sendMessage={sendMessage}
+            handleChangeText={handleChangeText}
           />
         </div>
-      )}
+      </div>
     </div>
   );
 }

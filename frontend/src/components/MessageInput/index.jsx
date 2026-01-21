@@ -1,21 +1,14 @@
-export default function MessageInput({ text, setText, sendMessage, handleKeyDown,handleChangeText }) {
-  
+export default function MessageInput({ text,  sendMessage,handleChangeText }) {
   return (
-    <div className="p-3 flex gap-2">
-      <textarea
-        rows={1}
+    <div className="p-3 bg-[#F0F2F5] flex gap-2">
+      <input
         value={text}
         onChange={handleChangeText}
-        onKeyDown={handleKeyDown}
-        className="flex-1  rounded-full px-4 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-green-400 border focus:border-none"
-        placeholder="Type a message..."
+        placeholder="Type a message"
+        className="flex-1 px-4 py-2 rounded-full border"
       />
-      <button
-        onClick={sendMessage}
-        className="bg-green-500 text-white px-5 py-2 rounded-full"
-      >
-        Send
-      </button>
+      <button onClick={sendMessage} className="bg-[#25D366] text-white px-5 rounded-full">Send</button>
     </div>
   );
 }
+
