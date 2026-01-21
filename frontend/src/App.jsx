@@ -6,9 +6,13 @@ export default function App() {
   const typingTimer = useRef(null);
 
   const [userName, setUserName] = useState("");
-  const [showNamePopup, setShowNamePopup] = useState(true);
   const [inputName, setInputName] = useState("");
+  const [showNamePopup, setShowNamePopup] = useState(true);
+
+  const [onlineUsers, setOnlineUsers] = useState([]);
   const [typers, setTypers] = useState([]);
+  const [activeChat, setActiveChat] = useState(""); // "" = group
+
   const [messages, setMessages] = useState([
     {
       id: 1,
@@ -19,20 +23,22 @@ export default function App() {
   ]);
 
   const [text, setText] = useState("");
-  const [privateRecipient, setPrivateRecipient] = useState(""); // new
 
-  // SOCKET SETUP
+  // 🔌 SOCKET
   useEffect(() => {
     socket.current = ConnectWB();
 
-    // --- GROUP CHAT EVENTS ---
-    socket.current.on("roomNotice", (joinedUser) => {
+    socket.current.on("usersList", (users) => {
+      setOnlineUsers(users);
+    });
+
+    socket.current.on("roomNotice", (name) => {
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now(),
           type: "system",
-          text: `${joinedUser} joined the group`,
+          text: `${name} joined the group`,
           ts: Date.now(),
         },
       ]);
@@ -42,165 +48,190 @@ export default function App() {
       setMessages((prev) => [...prev, msg]);
     });
 
-    socket.current.on("typing", (typingUser) => {
-      setTypers((prev) =>
-        prev.includes(typingUser) ? prev : [...prev, typingUser]
-      );
-    });
-
-    socket.current.on("stopTyping", (typingUser) => {
-      setTypers((prev) => prev.filter((u) => u !== typingUser));
-    });
-
-    // --- PRIVATE CHAT EVENTS ---
     socket.current.on("privateMessage", ({ from, message }) => {
-      const msg = {
-        id: Date.now(),
-        type: "private",
-        sender: from,
-        text: message,
-        ts: Date.now(),
-      };
-      setMessages((prev) => [...prev, msg]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          type: "private",
+          sender: from,
+          text: message,
+          ts: Date.now(),
+        },
+      ]);
     });
 
-    return () => {
-      socket.current.off("roomNotice");
-      socket.current.off("chatMessage");
-      socket.current.off("typing");
-      socket.current.off("stopTyping");
-      socket.current.off("privateMessage");
-      socket.current.disconnect();
-    };
+    socket.current.on("typing", (name) => {
+      if (name !== userName) {
+        setTypers((prev) =>
+          prev.includes(name) ? prev : [...prev, name]
+        );
+      }
+    });
+
+    socket.current.on("stopTyping", (name) => {
+      setTypers((prev) => prev.filter((u) => u !== name));
+    });
+
+    return () => socket.current.disconnect();
   }, []);
 
-  // TYPING LOGIC
+  // ✍️ TYPING
   useEffect(() => {
-    if (!socket.current || !userName) return;
+    if (!userName || !text.trim()) return;
 
-    if (text.trim()) {
-      socket.current.emit("typing", userName);
-      clearTimeout(typingTimer.current);
-      typingTimer.current = setTimeout(() => {
-        socket.current.emit("stopTyping", userName);
-      }, 1000);
-    } else {
+    socket.current.emit("typing", userName);
+    clearTimeout(typingTimer.current);
+
+    typingTimer.current = setTimeout(() => {
       socket.current.emit("stopTyping", userName);
-    }
-
-    return () => clearTimeout(typingTimer.current);
+    }, 1000);
   }, [text, userName]);
-
-  function formatTime(ts) {
-    const d = new Date(ts);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(
-      d.getMinutes()
-    ).padStart(2, "0")}`;
-  }
 
   function handleNameSubmit(e) {
     e.preventDefault();
-    const trimmed = inputName.trim();
-    if (!trimmed) return;
+    if (!inputName.trim()) return;
 
-    setUserName(trimmed);
-    socket.current.emit("joinRoom", trimmed);
-    socket.current.emit("registerUser", trimmed); // register for private chat
+    setUserName(inputName);
+    socket.current.emit("registerUser", inputName);
     setShowNamePopup(false);
+
+    // Show system message for self join
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        type: "system",
+        text: `${inputName} joined the group`,
+        ts: Date.now(),
+      },
+    ]);
   }
 
   function sendMessage() {
-    const t = text.trim();
-    if (!t) return;
+    if (!text.trim()) return;
 
     const msg = {
       id: Date.now(),
-      type: privateRecipient ? "private" : "chat",
+      type: activeChat ? "private" : "chat",
       sender: userName,
-      text: t,
+      text,
       ts: Date.now(),
-      to: privateRecipient || null,
     };
 
-    if (privateRecipient) {
-      // send private message
+    if (activeChat) {
       socket.current.emit("privateMessage", {
         from: userName,
-        to: privateRecipient,
-        message: t,
+        to: activeChat,
+        message: text,
       });
     } else {
-      // send group message
       socket.current.emit("chatMessage", msg);
     }
 
     setMessages((prev) => [...prev, msg]);
     setText("");
-    setPrivateRecipient(""); // clear after sending
   }
 
-  function handleKeyDown(e) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
-  }
+  // Filter messages per chat (WhatsApp behavior)
+  const visibleMessages = messages.filter((m) => {
+    if (m.type === "system") return true;
+    if (!activeChat) return m.type === "chat";
+    return (
+      m.type === "private" &&
+      (m.sender === activeChat || m.sender === userName)
+    );
+  });
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-green-100 to-emerald-200 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#ECE5DD] flex items-center justify-center">
+      {/* NAME POPUP */}
       {showNamePopup && (
-        <div className="fixed inset-0 flex items-center justify-center bg-black/30 backdrop-blur-sm z-50">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
-            <h1 className="text-xl font-semibold text-gray-800">Welcome 👋</h1>
-            <p className="text-sm text-gray-500 mt-1">
-              Enter your name to join
-            </p>
-            <form onSubmit={handleNameSubmit} className="mt-4 space-y-3">
-              <input
-                autoFocus
-                value={inputName}
-                onChange={(e) => setInputName(e.target.value)}
-                className="w-full rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-green-400"
-                placeholder="Your name"
-              />
-              <button className="w-full py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg font-medium">
-                Continue
-              </button>
-            </form>
+        <form
+          onSubmit={handleNameSubmit}
+          className="fixed inset-0 bg-black/40 flex items-center justify-center"
+        >
+          <div className="bg-white p-6 rounded-xl w-72">
+            <h2 className="font-semibold mb-3">Enter your name</h2>
+            <input
+              autoFocus
+              value={inputName}
+              onChange={(e) => setInputName(e.target.value)}
+              className="border px-3 py-2 rounded w-full"
+            />
+            <button className="mt-3 w-full bg-[#25D366] text-white py-2 rounded">
+              Continue
+            </button>
           </div>
-        </div>
+        </form>
       )}
 
-      {!showNamePopup && (
-        <div className="w-full max-w-4xl h-[90vh] bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden">
-          <div className="flex items-center gap-3 px-5 py-4 bg-[#075E54] text-white">
-            <div className="h-10 w-10 rounded-full bg-white/20 flex items-center justify-center font-semibold">
-              {userName.charAt(0).toUpperCase()}
-            </div>
-            <div className="flex-1">
-              <div className="text-sm font-semibold">Realtime Chat</div>
-              {typers.length > 0 && (
-                <div className="text-xs opacity-80">
-                  {typers.join(", ")} {typers.length === 1 ? "is" : "are"}{" "}
-                  typing...
-                </div>
-              )}
-            </div>
-            <div className="text-xs opacity-80">{userName}</div>
+      {/* WHATSAPP LAYOUT */}
+      <div className="w-full max-w-5xl h-[90vh] bg-white shadow-lg flex">
+        {/* SIDEBAR */}
+        <div className="w-72 border-r bg-[#F0F2F5] flex flex-col">
+          <div className="p-4 bg-[#075E54] text-white font-semibold">
+            Chats
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 bg-[url('https://www.transparenttextures.com/patterns/white-wall.png')] space-y-3">
-            {messages.map((m) => {
+          <div className="flex-1 overflow-y-auto">
+            {/* GROUP */}
+            <div
+              onClick={() => setActiveChat("")}
+              className={`px-4 py-3 cursor-pointer border-b ${
+                activeChat === "" ? "bg-gray-200" : "hover:bg-gray-100"
+              }`}
+            >
+              Group Chat
+            </div>
+
+            {onlineUsers
+              .filter((u) => u !== userName) // remove current user
+              .map((u) => (
+                <div
+                  key={u}
+                  onClick={() => setActiveChat(u)}
+                  className={`px-4 py-3 cursor-pointer border-b ${
+                    activeChat === u ? "bg-gray-200" : "hover:bg-gray-100"
+                  }`}
+                >
+                  {u}
+                </div>
+              ))}
+          </div>
+        </div>
+
+        {/* CHAT AREA */}
+        <div className="flex-1 flex flex-col">
+          {/* HEADER */}
+          <div className="px-5 py-3 bg-[#075E54] text-white flex justify-between items-center">
+            <div className="font-semibold">{activeChat || "Group Chat"}</div>
+            {userName && (
+              <div className="text-sm opacity-80">You: {userName}</div>
+            )}
+          </div>
+
+          {typers.length > 0 && (
+            <div className="px-5 py-1 text-xs text-white opacity-80 bg-[#128C7E]">
+              {typers.join(", ")} typing...
+            </div>
+          )}
+
+          {/* MESSAGES */}
+          <div className="flex-1 p-4 overflow-y-auto space-y-2 bg-[url('https://www.transparenttextures.com/patterns/white-wall.png')]">
+            {visibleMessages.map((m) => {
               if (m.type === "system") {
                 return (
-                  <div key={m.id} className="text-center text-xs text-gray-500">
-                    🔔 {m.text}
+                  <div
+                    key={m.id}
+                    className="text-center text-xs text-gray-500"
+                  >
+                    {m.text}
                   </div>
                 );
               }
 
               const mine = m.sender === userName;
-              const isPrivate = m.type === "private";
 
               return (
                 <div
@@ -208,51 +239,40 @@ export default function App() {
                   className={`flex ${mine ? "justify-end" : "justify-start"}`}
                 >
                   <div
-                    className={`max-w-[70%] px-4 py-2 rounded-2xl shadow-sm text-sm transition-all ${
-                      mine
-                        ? "bg-[#DCF8C6] rounded-br-md"
-                        : "bg-white rounded-bl-md"
+                    className={`px-4 py-2 rounded-lg max-w-[70%] text-sm ${
+                      mine ? "bg-[#DCF8C6]" : "bg-white"
                     }`}
                   >
                     {!mine && (
-                      <div className="text-[11px] font-semibold text-green-600">
-                        {m.sender} {isPrivate && "(private)"}
+                      <div className="text-[11px] font-semibold text-green-700">
+                        {m.sender}
+                        {m.type === "private" && " (private)"}
                       </div>
                     )}
-                    <div>{m.text}</div>
-                    <div className="text-[10px] text-gray-500 text-right mt-1">
-                      {formatTime(m.ts)}
-                    </div>
+                    {m.text}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          <div className="p-3 bg-white flex gap-2 items-center">
+          {/* INPUT */}
+          <div className="p-3 bg-[#F0F2F5] flex gap-2">
             <input
-              value={privateRecipient}
-              onChange={(e) => setPrivateRecipient(e.target.value)}
-              placeholder="Recipient (leave blank for group)"
-              className="w-36 rounded-full px-4 py-2 border border-gray-300 focus:outline-none focus:ring-2 focus:ring-green-400"
-            />
-            <textarea
-              rows={1}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Type a message..."
-              className="flex-1 rounded-full px-4 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-green-400"
+              placeholder="Type a message"
+              className="flex-1 px-4 py-2 rounded-full border"
             />
             <button
               onClick={sendMessage}
-              className="bg-green-500 hover:bg-green-600 text-white px-5 py-2 rounded-full font-medium"
+              className="bg-[#25D366] text-white px-5 rounded-full"
             >
               Send
             </button>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

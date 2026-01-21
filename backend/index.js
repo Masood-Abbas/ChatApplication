@@ -1,66 +1,66 @@
-import { createServer } from 'node:http';
-import express from 'express';
-import { Server } from 'socket.io';
-const PORT=process.env.PORT||3000
+import express from "express";
+import http from "http";
+import { Server, Socket } from "socket.io";
 
 const app = express();
-const server = createServer(app);
+const server = http.createServer(app);
 
-// socket io
-const io = new Server(server,{
-    cors:{
-        origin:"*"
-    }
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+  },
 });
-// group Chat
-const Room="join_Room"
-// private Chat
-const user={}
-// create web socket io 
-io.on("connection",(socket)=>{
-    console.log("a user connected  ",socket.id)
-    // register user for private message
-    socket.on("registerUser",(userName)=>{
-        user[userName]=socket.id
-        console.log("register User",userName,socket.id)
-    })
-    // private user
-    socket.on("privateMessage",({to,message,from})=>{
-        const reciverId=user[to]
-        if(reciverId){
-            io.to(reciverId).emit("privateMessage",{from,message})
-        }
-    })
-    // disconnect user 
-    socket.on("disconect",()=>{
-        for(let user in user){
-            if(user[user]===socket.id){
-                delete user[user]
-            }
-        }
-    })
-    // to join the Room
-    socket.on("joinRoom",async (userName)=>{
-        // to join Room
-        await socket.join(Room)
-        // to send all
-        // io.to(Room).emit("roomNotice",userName)
-        // to broadcast except current user
-        socket.to(Room).emit("roomNotice",userName)
-    })
-    // to message
-    socket.on("chatMessage",(msg)=>{
-        socket.to(Room).emit("chatMessage",msg)
-    })
-    // typing
-    socket.on("typing",(userName)=>{
-        socket.to(Room).emit("typing",userName)
-    })
-    // stop typing
-    socket.on("stopTyping",(userName)=>{
-        socket.to(Room).emit("stopTyping",userName)
-    })
-})
-server.listen(PORT, () => {
-  console.log(`server running at http://localhost:${PORT}`);
+
+const connectedUsers = {}; 
+
+io.on("connection", (socket) => {
+  console.log("User connected:", socket.id);
+  console.log("connectedUsers",connectedUsers)
+//   register New user
+  socket.on("registerUser", (username) => {
+    connectedUsers[username] = socket.id;
+
+    socket.broadcast.emit("usersList", Object.keys(connectedUsers));
+  });
+
+  socket.on("joinRoom", (username) => {
+    socket.broadcast.emit("roomNotice", username);
+  });
+
+  socket.on("chatMessage", (msg) => {
+    socket.broadcast.emit("chatMessage", msg);
+  });
+
+  socket.on("typing", (username) => {
+    socket.broadcast.emit("typing", username);
+  });
+
+  socket.on("stopTyping", (username) => {
+    socket.broadcast.emit("stopTyping", username);
+  });
+
+  socket.on("privateMessage", ({ from, to, message }) => {
+    const targetSocketId = connectedUsers[to];
+    if (targetSocketId) {
+      io.to(targetSocketId).emit("privateMessage", {
+        from,
+        message,
+      });
+    }
+  });
+
+  socket.on("disconnect", () => {
+    const user = Object.keys(connectedUsers).find(
+      (key) => connectedUsers[key] === socket.id
+    );
+
+    if (user) delete connectedUsers[user];
+
+    io.emit("usersList", Object.keys(connectedUsers));
+    console.log("User disconnected:", socket.id);
+  });
+});
+
+server.listen(3000, () => {
+  console.log("Socket server running on port 3000");
 });
