@@ -12,15 +12,36 @@ const io = new Server(server,{
         origin:"*"
     }
 });
-
-// create web socket io 
+// group Chat
 const Room="join_Room"
+// private Chat
+const user={}
+// create web socket io 
 io.on("connection",(socket)=>{
     console.log("a user connected  ",socket.id)
-
+    // register user for private message
+    socket.on("registerUser",(userName)=>{
+        user[userName]=socket.id
+        console.log("register User",userName,socket.id)
+    })
+    // private user
+    socket.on("privateMessage",({to,message,from})=>{
+        const reciverId=user[to]
+        if(reciverId){
+            io.to(reciverId).emit("privateMessage",{from,message})
+        }
+    })
+    // disconnect user 
+    socket.on("disconect",()=>{
+        for(let user in user){
+            if(user[user]===socket.id){
+                delete user[user]
+            }
+        }
+    })
     // to join the Room
     socket.on("joinRoom",async (userName)=>{
-        console.log(`${userName} is joining the Room`)
+        // to join Room
         await socket.join(Room)
         // to send all
         // io.to(Room).emit("roomNotice",userName)
